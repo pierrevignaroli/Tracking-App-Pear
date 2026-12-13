@@ -1,6 +1,6 @@
 // Service Worker: macht die App offline nutzbar.
 // Strategie: sofort aus dem Cache antworten, im Hintergrund aktualisieren.
-const CACHE = 'pear-tracker-v1';
+const CACHE = 'pear-tracker-v3';
 const ASSETS = [
   './',
   './index.html',

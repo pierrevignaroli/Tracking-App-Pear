@@ -8,15 +8,16 @@ Alle Daten bleiben auf dem Gerät (IndexedDB) und die App funktioniert auch offl
 
 | Bereich  | Eingabe                                   | Automatisch berechnet            |
 |----------|-------------------------------------------|----------------------------------|
-| Gym      | Übung, Gewicht, Wiederholungen, Sätze     | Volumen, geschätztes 1RM, Bestleistungen |
+| Gym      | Eigene 17 Übungen, Gewicht, Wdh., Sätze   | Volumen, geschätztes 1RM, Bestleistungen |
 | Fahrrad  | Stufe, Dauer, Strecke                     | Ø Geschwindigkeit                |
 | Laufband | Steigung, Geschwindigkeit, Dauer, Strecke | Strecke (falls leer), Pace       |
 | Joggen   | Strecke, Dauer                            | Pace, Ø Geschwindigkeit          |
 | Gewicht  | Körpergewicht                             | Veränderung, Min/Max, Verlauf    |
-| Dart     | Anzahl Darts, Gesamtpunktzahl             | 3-Dart-Average                   |
+| Dart     | 301/501-Zähler mit Ziffernblock (Double/Triple, Rückgängig) | Rest, Bust, Double-Out, 3-Dart-Average |
 
 Dazu: Übersicht (Woche, Serie, Kacheln je Sportart), Verlauf mit Bearbeiten/Löschen,
-Statistik mit Diagrammen und Zeitraumfilter, Sicherung als JSON-Datei (Export/Import).
+Statistik mit Diagrammen und Zeitraumfilter, Ein-Tipp-Sicherung als JSON-Datei in iCloud Drive
+(mit Erinnerung nach 7 Tagen) und Wiederherstellung auf einem neuen Handy.
 
 ## Aufs iPhone bringen
 
