@@ -158,6 +158,8 @@ const state = {
   statRange: '90',
   statExercise: null,
   hideInstallHint: false,
+  lastBackup: 0,          // Zeitpunkt der letzten Sicherung (ms)
+  backupSnoozed: false,   // Erinnerung für diese Sitzung ausgeblendet
 };
 
 function sortEntries() { state.entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0))); }
@@ -243,6 +245,33 @@ function bindEditLinks(root) {
 const kpi = (v, l, unit = '') => `<div class="kpi"><div class="v">${v}${unit ? `<small>${unit}</small>` : ''}</div><div class="l">${l}</div></div>`;
 
 /* ============================================================
+   Sicherung: Status & Erinnerung
+   ============================================================ */
+const BACKUP_DAYS = 7;
+function backupAgeText() {
+  if (!state.lastBackup) return 'Noch keine Sicherung erstellt';
+  const days = Math.round((startOfDay(new Date()) - startOfDay(new Date(state.lastBackup))) / 864e5);
+  const when = days <= 0 ? 'heute' : days === 1 ? 'gestern' : `vor ${days} Tagen`;
+  return `Letzte Sicherung: ${when}`;
+}
+function backupDue() {
+  if (!state.entries.length) return false;
+  return !state.lastBackup || Date.now() - state.lastBackup > BACKUP_DAYS * 864e5;
+}
+function backupBanner() {
+  if (!backupDue() || state.backupSnoozed) return '';
+  return `<div class="banner backup"><div style="flex:1"><b>💾 Zeit für eine Sicherung</b><br>
+    <span class="muted">${esc(backupAgeText())}. Sichere deine Daten in iCloud Drive, damit sie bei einem neuen Handy nicht verloren gehen.</span>
+    <div class="row" style="margin-top:10px"><button class="btn small" data-backup>Jetzt sichern</button><button class="btn small secondary" data-snooze>Später</button></div>
+  </div></div>`;
+}
+function bindBackupButtons(root, rerender) {
+  $$('[data-backup]', root).forEach((b) => { b.onclick = async () => { if (await exportData()) rerender(); }; });
+  $$('[data-snooze]', root).forEach((b) => { b.onclick = () => { state.backupSnoozed = true; rerender(); }; });
+  $$('[data-restore]', root).forEach((b) => { b.onclick = pickImportFile; });
+}
+
+/* ============================================================
    Übersicht (Dashboard)
    ============================================================ */
 function renderHome() {
@@ -257,8 +286,11 @@ function renderHome() {
     view().innerHTML = `${installHint}<div class="card empty"><div class="big-ic">🍐</div>
       <h3 style="margin:0 0 6px;color:var(--text)">Willkommen!</h3>
       <p>Noch keine Einträge. Leg mit deinem ersten Training los.</p>
-      <a class="btn" href="#/add">Ersten Eintrag anlegen</a></div>`;
+      <a class="btn" href="#/add">Ersten Eintrag anlegen</a>
+      <p class="small" style="margin:18px 0 8px">Neues Handy? Hol deine Daten aus der Sicherung zurück:</p>
+      <button class="btn secondary" data-restore>Sicherung wiederherstellen</button></div>`;
     bindHint();
+    bindBackupButtons(view(), renderHome);
     return;
   }
 
@@ -287,7 +319,7 @@ function renderHome() {
   const tiles = SPORT_KEYS.map((t) => sportTile(t)).join('');
   const recent = all.slice(0, 6).map((e) => entryItem(e, true)).join('');
 
-  view().innerHTML = `${installHint}
+  view().innerHTML = `${installHint}${backupBanner()}
     <div class="card">
       <div class="row"><h2 style="margin:0">Diese Woche</h2><div class="spacer"></div>
         <span class="small muted">${streak ? `🔥 ${streak} ${streak === 1 ? 'Tag' : 'Tage'} in Folge` : ''}</span></div>
@@ -305,6 +337,7 @@ function renderHome() {
   bindEditLinks(view());
   $$('[data-stat]').forEach((el) => { el.onclick = () => go('#/stats/' + el.dataset.stat); });
   bindHint();
+  bindBackupButtons(view(), renderHome);
 }
 function bindHint() {
   const b = $('#hideHint');
@@ -779,11 +812,14 @@ function renderSettings() {
       <p class="small muted" style="margin:0 0 6px">${counts}</p>
       <p class="small muted" style="margin:0" id="persist">Alle Daten liegen nur auf diesem iPhone – nichts wird ins Internet geschickt.</p>
     </div>
-    <div class="card"><h2>Sicherung</h2>
-      <p class="small muted" style="margin:0 0 12px">Speichere regelmäßig eine Sicherung (z. B. in der Dateien-App oder iCloud Drive). Damit kannst du deine Daten auf einem neuen Gerät wiederherstellen.</p>
-      <button class="btn" id="export">Sicherung exportieren</button>
-      <button class="btn secondary" id="import">Sicherung importieren</button>
-      <input type="file" id="importFile" accept="application/json,.json" hidden>
+    <div class="card"><h2>Sicherung in iCloud Drive</h2>
+      <p style="margin:0 0 4px;font-weight:700;${backupDue() ? 'color:var(--danger)' : ''}">${esc(backupAgeText())}</p>
+      <p class="small muted" style="margin:0 0 12px;line-height:1.45">Tippe auf „Jetzt sichern“ und wähle im Teilen-Menü <b>„In Dateien sichern“</b> → <b>iCloud Drive</b> → <b>Sichern</b>. Die Datei liegt dann auch auf deinem Rechner (iCloud Drive). Am besten einmal pro Woche – die App erinnert dich.</p>
+      <button class="btn" data-backup>Jetzt sichern</button>
+    </div>
+    <div class="card"><h2>Neues Handy? Daten wiederherstellen</h2>
+      <p class="small muted" style="margin:0 0 12px;line-height:1.45">1. App auf dem neuen iPhone öffnen und zum Home-Bildschirm hinzufügen.<br>2. Hier auf „Sicherung wiederherstellen“ tippen.<br>3. In iCloud Drive die neueste Datei <b>pear-tracker-sicherung-…json</b> wählen.<br>Vorhandene Einträge bleiben erhalten, nichts wird doppelt angelegt.</p>
+      <button class="btn secondary" data-restore>Sicherung wiederherstellen</button>
     </div>
     <div class="card"><h2>Eigene Gym-Übungen</h2>
       <div id="exList"></div>
@@ -795,7 +831,7 @@ function renderSettings() {
     <div class="card"><h2>Gefahrenzone</h2>
       <button class="btn danger" id="wipe">Alle Daten löschen</button>
     </div>
-    <p class="hint" style="text-align:center">Pear Tracker · Version 1.0</p>`;
+    <p class="hint" style="text-align:center">Pear Tracker · Version 1.1</p>`;
 
   const renderEx = () => {
     $('#exList').innerHTML = state.customExercises.length
@@ -822,9 +858,7 @@ function renderSettings() {
     toast('Übung hinzugefügt');
   };
 
-  $('#export').onclick = exportData;
-  $('#import').onclick = () => $('#importFile').click();
-  $('#importFile').onchange = importData;
+  bindBackupButtons(view(), renderSettings);
   $('#wipe').onclick = async () => {
     if (!(await confirmDialog('Wirklich alle Daten löschen?', 'Alle Einträge werden unwiderruflich gelöscht. Exportiere vorher eine Sicherung, wenn du sie behalten willst.', 'Alles löschen'))) return;
     await DB.clearEntries();
@@ -847,18 +881,33 @@ async function exportData() {
   const file = new File([json], name, { type: 'application/json' });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'Pear Tracker Sicherung' });
-      return;
+      await navigator.share({ files: [file] });
+      await markBackedUp();
+      return true;
     }
   } catch (err) {
-    if (err && err.name === 'AbortError') return;
+    if (err && err.name === 'AbortError') return false; // abgebrochen
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
   a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast('Sicherung erstellt');
+  await markBackedUp();
+  return true;
+}
+async function markBackedUp() {
+  state.lastBackup = Date.now();
+  state.backupSnoozed = false;
+  await DB.setMeta('lastBackup', state.lastBackup);
+  toast('Sicherung erstellt ✓');
+}
+function pickImportFile() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'application/json,.json';
+  inp.onchange = importData;
+  inp.click();
 }
 
 async function importData(ev) {
@@ -877,8 +926,8 @@ async function importData(ev) {
     sortEntries();
     for (const x of data.customExercises || []) if (!state.customExercises.includes(x)) state.customExercises.push(x);
     await DB.setMeta('customExercises', state.customExercises);
-    toast(`${entries.length} Einträge importiert`);
-    renderSettings();
+    toast(`${entries.length} Einträge wiederhergestellt`);
+    route();
   } catch (err) {
     console.error(err);
     toast('Datei konnte nicht gelesen werden');
@@ -893,6 +942,7 @@ async function init() {
     state.entries = await DB.allEntries();
     state.customExercises = await DB.getMeta('customExercises', []);
     state.hideInstallHint = await DB.getMeta('hideInstallHint', false);
+    state.lastBackup = await DB.getMeta('lastBackup', 0);
   } catch (err) {
     console.error(err);
     view().innerHTML = '<div class="card empty">Der Speicher konnte nicht geöffnet werden. Bitte privates Surfen in Safari ausschalten und neu laden.</div>';

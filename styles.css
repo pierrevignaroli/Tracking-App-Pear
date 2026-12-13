@@ -250,5 +250,5 @@ input[type="datetime-local"] { font-size: 16px; display: block; }
   background: color-mix(in srgb, var(--accent) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   border-radius: var(--radius); padding: 14px; margin-bottom: 14px; font-size: 14px; line-height: 1.4;
 }
-.banner button { border: 0; background: none; color: var(--muted); font-size: 20px; padding: 0 4px; cursor: pointer; }
+.banner > button { border: 0; background: none; color: var(--muted); font-size: 20px; padding: 0 4px; cursor: pointer; }
 .today-list { margin-top: 18px; }

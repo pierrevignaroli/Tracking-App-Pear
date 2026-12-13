@@ -16,7 +16,8 @@ Alle Daten bleiben auf dem Gerät (IndexedDB) und die App funktioniert auch offl
 | Dart     | Anzahl Darts, Gesamtpunktzahl             | 3-Dart-Average                   |
 
 Dazu: Übersicht (Woche, Serie, Kacheln je Sportart), Verlauf mit Bearbeiten/Löschen,
-Statistik mit Diagrammen und Zeitraumfilter, Sicherung als JSON-Datei (Export/Import).
+Statistik mit Diagrammen und Zeitraumfilter, Ein-Tipp-Sicherung als JSON-Datei in iCloud Drive
+(mit Erinnerung nach 7 Tagen) und Wiederherstellung auf einem neuen Handy.
 
 ## Aufs iPhone bringen
 
