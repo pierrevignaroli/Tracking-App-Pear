@@ -1,6 +1,8 @@
 // Service Worker: macht die App offline nutzbar.
-// Strategie: sofort aus dem Cache antworten, im Hintergrund aktualisieren.
-const CACHE = 'pear-tracker-v3';
+// Strategie: zuerst das Netz (mit kurzer Wartezeit), sonst der Cache.
+// So kommen Updates sofort an und ein alter Stand kann nicht „hängen bleiben“.
+const CACHE = 'pear-tracker-v4';
+const NETWORK_TIMEOUT_MS = 2500;
 const ASSETS = [
   './',
   './index.html',
@@ -15,7 +17,11 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -29,18 +35,24 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const isNav = req.mode === 'navigate';
+  const key = isNav ? './index.html' : req;
 
-  event.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      const key = req.mode === 'navigate' ? './index.html' : req;
-      const cached = await cache.match(key, { ignoreSearch: true });
-      const network = fetch(req)
-        .then((res) => {
-          if (res && res.ok) cache.put(key, res.clone());
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
-  );
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const fromNet = fetch(isNav ? './index.html' : req, { cache: 'no-cache' })
+      .then((res) => {
+        if (res && res.ok && !res.redirected) cache.put(key, res.clone());
+        return res;
+      });
+    fromNet.catch(() => {});
+    const timeout = new Promise((resolve) => setTimeout(resolve, NETWORK_TIMEOUT_MS, null));
+    try {
+      const res = await Promise.race([fromNet, timeout]);
+      if (res && res.ok && !res.redirected) return res;
+    } catch (e) { /* offline */ }
+    const cached = await cache.match(key, { ignoreSearch: true });
+    if (cached) return cached;
+    return fromNet.catch(() => new Response('Offline', { status: 503 }));
+  })());
 });
