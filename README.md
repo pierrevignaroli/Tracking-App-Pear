@@ -1,1 +1,33 @@
-# Tracking-App-Pear
+# Pear Tracker 🍐
+
+Persönliche Trainings-Tracking-App fürs iPhone, als **Progressive Web App (PWA)**.
+Läuft komplett eigenständig im Browser: keine Anmeldung, kein Server, keine KI.
+Alle Daten bleiben auf dem Gerät (IndexedDB) und die App funktioniert auch offline.
+
+## Bereiche
+
+| Bereich  | Eingabe                                   | Automatisch berechnet            |
+|----------|-------------------------------------------|----------------------------------|
+| Gym      | Übung, Gewicht, Wiederholungen, Sätze     | Volumen, geschätztes 1RM, Bestleistungen |
+| Fahrrad  | Stufe, Dauer, Strecke                     | Ø Geschwindigkeit                |
+| Laufband | Steigung, Geschwindigkeit, Dauer, Strecke | Strecke (falls leer), Pace       |
+| Joggen   | Strecke, Dauer                            | Pace, Ø Geschwindigkeit          |
+| Gewicht  | Körpergewicht                             | Veränderung, Min/Max, Verlauf    |
+| Dart     | Anzahl Darts, Gesamtpunktzahl             | 3-Dart-Average                   |
+
+Dazu: Übersicht (Woche, Serie, Kacheln je Sportart), Verlauf mit Bearbeiten/Löschen,
+Statistik mit Diagrammen und Zeitraumfilter, Sicherung als JSON-Datei (Export/Import).
+
+## Aufs iPhone bringen
+
+1. Die App-Adresse (GitHub Pages) in **Safari** öffnen.
+2. **Teilen** → **„Zum Home-Bildschirm“**.
+3. Ab jetzt über das Birnen-Symbol starten.
+
+## Technik
+
+Reines HTML/CSS/JavaScript ohne Build-Schritt und ohne externe Bibliotheken:
+`index.html`, `styles.css`, `app.js` (Oberfläche & Statistik), `db.js` (Speicher),
+`sw.js` (Offline-Cache), `manifest.webmanifest` (App-Name & Symbol).
+
+Lokal testen: `python3 -m http.server` im Ordner starten und `http://localhost:8000` öffnen.
