@@ -51,6 +51,29 @@
   <div id="toast" class="toast" role="status"></div>
   <div id="modal" class="modal" hidden></div>
 
+  <script>
+    // Notfall-Hilfe: falls die App nicht startet, statt leerem Bildschirm Hilfe anzeigen.
+    // Löscht nur den Programm-Zwischenspeicher, niemals die Trainingsdaten.
+    window.pearRepair = function () {
+      var tasks = [];
+      if ('serviceWorker' in navigator) {
+        tasks.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+      }
+      if (window.caches) {
+        tasks.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+      }
+      Promise.all(tasks).catch(function () {}).then(function () { location.replace(location.pathname + '?r=' + Date.now()); });
+    };
+    setTimeout(function () {
+      if (window.__pearReady) return;
+      var v = document.getElementById('view');
+      if (!v) return;
+      v.innerHTML = '<div class="card" style="margin-top:12px"><h2>Die App lädt nicht</h2>' +
+        '<p style="margin:0 0 14px;line-height:1.45">Keine Sorge, deine Einträge sind gespeichert. Tippe auf „App reparieren“. Das lädt nur das Programm neu, deine Daten bleiben erhalten.</p>' +
+        '<button class="btn" onclick="window.pearRepair()">App reparieren</button>' +
+        '<button class="btn secondary" onclick="location.reload()">Nur neu laden</button></div>';
+    }, 6000);
+  </script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

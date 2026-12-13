@@ -249,7 +249,27 @@ function setHeader(title, back) {
 function setTab(tab) { $$('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab)); }
 const go = (hash) => { location.hash = hash; };
 
+/** Zeigt einen Fehler sichtbar an, statt einen leeren Bildschirm zu lassen. Daten bleiben unangetastet. */
+function showFatal(title, err) {
+  console.error(err);
+  const msg = err && (err.stack || err.message) ? String(err.message || err) : String(err || '');
+  view().innerHTML = `<div class="card"><h2>Hoppla</h2>
+    <p style="margin:0 0 8px;font-weight:700">${esc(title)}</p>
+    <p class="small muted" style="margin:0 0 14px">Deine gespeicherten Einträge sind davon nicht betroffen.</p>
+    <button class="btn" onclick="location.reload()">Neu laden</button>
+    <button class="btn secondary" onclick="window.pearRepair && window.pearRepair()">App reparieren (Daten bleiben erhalten)</button>
+    <p class="hint" style="word-break:break-word">Technisch: ${esc(msg)}</p></div>`;
+}
+
 function route() {
+  try {
+    routeInner();
+  } catch (err) {
+    showFatal('Diese Seite konnte nicht angezeigt werden.', err);
+  }
+}
+
+function routeInner() {
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
   const [p0, p1, p2] = parts;
   window.scrollTo(0, 0);
@@ -1029,7 +1049,7 @@ function renderSettings() {
     <div class="card"><h2>Gefahrenzone</h2>
       <button class="btn danger" id="wipe">Alle Daten löschen</button>
     </div>
-    <p class="hint" style="text-align:center">Pear Tracker · Version 1.2</p>`;
+    <p class="hint" style="text-align:center">Pear Tracker · Version 1.3</p>`;
 
   const renderEx = () => {
     $('#exList').innerHTML = state.customExercises.length
@@ -1135,23 +1155,34 @@ async function importData(ev) {
 /* ============================================================
    Start
    ============================================================ */
+const isValidEntry = (e) => e && typeof e === 'object' && e.id && SPORTS[e.type] && typeof e.date === 'string' && e.date.length >= 10 && e.data && typeof e.data === 'object';
+
 async function init() {
+  // Service Worker zuerst, damit Updates/Reparaturen auch ankommen, wenn später etwas schiefgeht
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
   try {
-    state.entries = await DB.allEntries();
+    state.entries = (await DB.allEntries()).filter(isValidEntry);
     state.customExercises = await DB.getMeta('customExercises', []);
     state.hideInstallHint = await DB.getMeta('hideInstallHint', false);
-    state.lastBackup = await DB.getMeta('lastBackup', 0);
+    state.lastBackup = Number(await DB.getMeta('lastBackup', 0)) || 0;
+    if (!Array.isArray(state.customExercises)) state.customExercises = [];
   } catch (err) {
-    console.error(err);
-    view().innerHTML = '<div class="card empty">Der Speicher konnte nicht geöffnet werden. Bitte privates Surfen in Safari ausschalten und neu laden.</div>';
+    window.__pearReady = true;
+    showFatal('Der Speicher konnte gerade nicht geöffnet werden. Schließe die App einmal ganz (vom unteren Rand nach oben wischen) und öffne sie neu.', err);
     return;
   }
   sortEntries();
   window.addEventListener('hashchange', route);
   route();
+  window.__pearReady = true;
 
   // Browser bitten, die Daten nicht automatisch zu löschen
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* egal */ }
 }
-init();
+
+// Fehler beim Speichern o. Ä. sichtbar machen
+window.addEventListener('unhandledrejection', (ev) => {
+  console.error(ev.reason);
+  toast('Fehler: ' + (ev.reason && ev.reason.message ? ev.reason.message : 'Unbekannt') + ' – bitte App neu starten');
+});
+init().catch((err) => { window.__pearReady = true; showFatal('Die App konnte nicht starten.', err); });
