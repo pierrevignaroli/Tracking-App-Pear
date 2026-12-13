@@ -62,11 +62,28 @@ const fmtShortDate = (ms) => new Date(ms).toLocaleDateString('de-DE', { day: 'nu
 /* ============================================================
    Sportarten – Felder, Berechnungen, Texte
    ============================================================ */
-const DEFAULT_EXERCISES = [
-  'Bankdrücken', 'Kniebeugen', 'Kreuzheben', 'Schulterdrücken', 'Rudern', 'Klimmzüge', 'Latzug',
-  'Bizeps-Curls', 'Trizepsdrücken', 'Dips', 'Beinpresse', 'Beinstrecker', 'Beinbeuger',
-  'Butterfly', 'Seitheben', 'Wadenheben', 'Ausfallschritte', 'Bauchpresse',
+// Pierres Übungen in Trainings-Reihenfolge, mit Startwerten fürs erste Mal [kg, Wdh.]
+const EXERCISE_DEFAULTS = [
+  ['Latzug Langhantel', 95, 10],
+  ['Latzug Kurz', 95, 10],
+  ['Rudermaschine T-Bar', 55, 10],
+  ['Bankdrücken Liegend Dual', 70, 10],
+  ['Rückenstrecker', 20, 10],
+  ['Butterfly', 90, 10],
+  ['Trizeps Kabelzug Stange', 50, 9],
+  ['Trizeps Kabelzug Seil', 35, 12],
+  ['Schulter Seitheben', 16, 10],
+  ['Bizeps Curl W', 35, 9],
+  ['Bizeps Kabelzug Stange', 60, 10],
+  ['Hintere Schulter Butterfly', 65, 10],
+  ['Beinpresse', 157, 10],
+  ['Beinbeuger', 120, 10],
+  ['Beinstrecker', 95, 12],
+  ['Waden', 117, 10],
+  ['Adduktoren', 65, 10],
 ];
+const DEFAULT_EXERCISES = EXERCISE_DEFAULTS.map((x) => x[0]);
+const DEFAULT_SETS = 3;
 
 const SPORTS = {
   gym: {
@@ -127,13 +144,16 @@ const SPORTS = {
     summary: (d) => `${fmtFix(d.weight, 1)} kg`,
   },
   dart: {
-    name: 'Dart', icon: '🎯', color: '#ff5c8a', sub: 'Darts, Punkte → Average',
+    name: 'Dart', icon: '🎯', color: '#ff5c8a', sub: '501-Zähler → Average',
     fields: [
       { k: 'darts', label: 'Anzahl Darts', unit: 'Darts', int: true, gt0: true, half: true },
       { k: 'points', label: 'Gesamtpunktzahl', unit: 'Pkt.', int: true, min: 0, half: true },
     ],
     calc: (d) => [['3-Dart-Average', d.darts > 0 && Number.isFinite(d.points) ? fmtFix(dartAvg(d), 2) : null]],
-    summary: (d) => `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.points} Pkt.`,
+    title: (e) => (e.data.start ? `Dart ${e.data.start}` : 'Dart'),
+    summary: (d) => (d.start
+      ? `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.finished ? `Check-out ${d.checkout}` : 'nicht ausgecheckt'}`
+      : `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.points} Pkt.`),
   },
 };
 const SPORT_KEYS = Object.keys(SPORTS);
@@ -165,11 +185,31 @@ const state = {
 function sortEntries() { state.entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0))); }
 const byType = (t) => state.entries.filter((e) => e.type === t);
 
-function allExercises() {
-  const used = [];
-  for (const e of state.entries) if (e.type === 'gym' && !used.includes(e.data.exercise)) used.push(e.data.exercise);
-  const rest = [...new Set([...state.customExercises, ...DEFAULT_EXERCISES])].filter((x) => !used.includes(x)).sort((a, b) => a.localeCompare(b, 'de'));
-  return { used, rest };
+/** Übungen in fester Reihenfolge: Pierres Liste, dann eigene. */
+function exerciseList() {
+  return [...new Set([...DEFAULT_EXERCISES, ...state.customExercises])];
+}
+/** Übungen, die nur noch in alten Einträgen vorkommen. */
+function legacyExercises() {
+  const list = exerciseList(), out = [];
+  for (const e of state.entries) if (e.type === 'gym' && !list.includes(e.data.exercise) && !out.includes(e.data.exercise)) out.push(e.data.exercise);
+  return out;
+}
+/** Vorschlag für Gewicht/Wdh./Sätze: letzter Eintrag der Übung, sonst Startwert. */
+function gymSuggestion(ex) {
+  const last = state.entries.find((x) => x.type === 'gym' && x.data.exercise === ex);
+  if (last) return { weight: last.data.weight, reps: last.data.reps, sets: last.data.sets };
+  const lastAny = state.entries.find((x) => x.type === 'gym');
+  const d = EXERCISE_DEFAULTS.find((x) => x[0] === ex);
+  return { weight: d ? d[1] : NaN, reps: d ? d[2] : NaN, sets: lastAny ? lastAny.data.sets : DEFAULT_SETS };
+}
+/** Nächste Übung der Liste nach der zuletzt eingetragenen. */
+function nextExercise() {
+  const list = exerciseList();
+  const last = state.entries.find((x) => x.type === 'gym');
+  if (!last) return list[0];
+  const i = list.indexOf(last.data.exercise);
+  return i < 0 ? list[0] : list[(i + 1) % list.length];
 }
 
 /* ============================================================
@@ -211,11 +251,14 @@ const go = (hash) => { location.hash = hash; };
 
 function route() {
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
-  const [p0, p1] = parts;
+  const [p0, p1, p2] = parts;
   window.scrollTo(0, 0);
+  document.body.classList.remove('immersive');
   switch (p0) {
     case '': return renderHome();
-    case 'add': return p1 && SPORTS[p1] ? renderForm(p1) : renderAddPicker();
+    case 'add':
+      if (p1 === 'dart' && p2 !== 'manuell') return renderDart();
+      return p1 && SPORTS[p1] ? renderForm(p1) : renderAddPicker();
     case 'edit': {
       const e = state.entries.find((x) => x.id === p1);
       return e ? renderForm(e.type, e) : go('#/history');
@@ -393,13 +436,14 @@ function lastData(type, exercise) {
 
 function fieldHtml(f, value, placeholder) {
   if (f.type === 'exercise') {
-    const { used, rest } = allExercises();
+    const list = exerciseList(), legacy = legacyExercises();
+    if (value && !list.includes(value) && !legacy.includes(value)) legacy.push(value);
     const opt = (x) => `<option value="${esc(x)}" ${x === value ? 'selected' : ''}>${esc(x)}</option>`;
     return `<div class="field"><label for="f-exercise">${f.label}</label>
       <select id="f-exercise" data-k="exercise">
         <option value="" ${value ? '' : 'selected'} disabled>Übung wählen …</option>
-        ${used.length ? `<optgroup label="Zuletzt benutzt">${used.map(opt).join('')}</optgroup>` : ''}
-        <optgroup label="${used.length ? 'Weitere Übungen' : 'Übungen'}">${rest.map(opt).join('')}</optgroup>
+        ${list.map(opt).join('')}
+        ${legacy.length ? `<optgroup label="Ältere Übungen">${legacy.map(opt).join('')}</optgroup>` : ''}
         <option value="__new">＋ Neue Übung …</option>
       </select>
       <input type="text" id="f-exercise-new" placeholder="Name der neuen Übung" style="margin-top:8px" hidden autocomplete="off">
@@ -433,6 +477,7 @@ function renderForm(type, entry) {
   const prev = editing ? null : lastData(type);
   const data = editing ? { ...entry.data } : {};
   if (!editing && prev) for (const f of sp.fields) if (f.keep || f.type === 'exercise') data[f.k] = prev[f.k];
+  if (!editing && type === 'gym') { data.exercise = nextExercise(); Object.assign(data, gymSuggestion(data.exercise)); }
 
   // Felder: halbe Breite paarweise nebeneinander
   let html = '', buf = [];
@@ -458,7 +503,7 @@ function renderForm(type, entry) {
     <button class="btn" type="submit">${editing ? 'Änderungen speichern' : 'Speichern'}</button>
     ${type === 'gym' && !editing ? '<button class="btn secondary" type="button" id="saveMore">Speichern &amp; nächste Übung</button>' : ''}
     ${editing ? '<button class="btn danger" type="button" id="del">Eintrag löschen</button>' : ''}
-    ${!editing && prev ? `<p class="hint" style="text-align:center">Einige Werte sind vom letzten Mal vorausgefüllt.</p>` : ''}
+    ${!editing && (prev || type === 'gym') ? `<p class="hint" style="text-align:center">${type === 'gym' ? 'Nächste Übung und Werte vom letzten Mal sind vorausgewählt.' : 'Einige Werte sind vom letzten Mal vorausgefüllt.'}</p>` : ''}
   </form>
   ${todayGym.length ? `<div class="today-list"><div class="section-title">Heute schon im Gym</div><div class="list">${todayGym.map((e) => entryItem(e)).join('')}</div></div>` : ''}`;
 
@@ -508,8 +553,8 @@ function renderForm(type, entry) {
       $('#f-exercise-new').hidden = !isNew;
       if (isNew) { $('#f-exercise-new').focus(); return; }
       if (!editing) {
-        const last = lastData('gym', sel.value);
-        if (last) for (const k of ['weight', 'reps', 'sets']) $(`#f-${k}`).value = inputVal(last[k]);
+        const sug = gymSuggestion(sel.value);
+        for (const k of ['weight', 'reps', 'sets']) $(`#f-${k}`).value = inputVal(sug[k]);
         updateCalc();
       }
     };
@@ -549,7 +594,7 @@ function renderForm(type, entry) {
     if (!v) return;
     const ts = Date.now();
     const e = editing
-      ? { ...entry, data: v.data, date: v.date, note: v.note, updatedAt: ts }
+      ? { ...entry, data: { ...entry.data, ...v.data }, date: v.date, note: v.note, updatedAt: ts }
       : { id: uid(), type, data: v.data, date: v.date, note: v.note, createdAt: ts, updatedAt: ts };
     if (type === 'gym' && !DEFAULT_EXERCISES.includes(v.data.exercise) && !state.customExercises.includes(v.data.exercise)) {
       state.customExercises.push(v.data.exercise);
@@ -575,6 +620,155 @@ function renderForm(type, entry) {
     state.entries = state.entries.filter((x) => x.id !== entry.id);
     toast('Eintrag gelöscht');
     history.length > 1 ? history.back() : go('#/history');
+  };
+}
+
+/* ============================================================
+   Dart-Zähler (X01, Double-Out)
+   ============================================================ */
+const LEG_KEY = 'pear-dart-leg';
+const dartLeg = {
+  load() {
+    try { const v = JSON.parse(localStorage.getItem(LEG_KEY)); if (v && Array.isArray(v.darts)) return v; } catch (e) { /* leer */ }
+    return { start: 501, darts: [], startedAt: nowLocal() };
+  },
+  save(leg) { localStorage.setItem(LEG_KEY, JSON.stringify(leg)); },
+  clear() { localStorage.removeItem(LEG_KEY); },
+};
+
+/** Wurf-Liste nachspielen: Aufnahmen, Rest, Bust und Checkout bestimmen. */
+function replayLeg(leg) {
+  let remaining = leg.start;
+  const visits = [];
+  let cur = [], finished = false;
+  for (const d of leg.darts) {
+    cur.push(d);
+    const sum = cur.reduce((a, x) => a + x.v * x.m, 0);
+    const rest = remaining - sum;
+    if (rest < 0 || rest === 1 || (rest === 0 && d.m !== 2)) {
+      visits.push({ darts: cur, score: 0, bust: true });
+      cur = [];
+    } else if (rest === 0) {
+      visits.push({ darts: cur, score: sum, checkout: true });
+      remaining = 0; cur = []; finished = true;
+      break;
+    } else if (cur.length === 3) {
+      visits.push({ darts: cur, score: sum });
+      remaining = rest; cur = [];
+    }
+  }
+  const curSum = cur.reduce((a, x) => a + x.v * x.m, 0);
+  const thrown = leg.darts.length;
+  const scored = leg.start - remaining;
+  return { visits, cur, curSum, remaining, display: remaining - curSum, finished, thrown, scored, avg: thrown ? (scored / thrown) * 3 : 0 };
+}
+const dartLabel = (d) => (d.v === 0 ? '0' : d.v === 25 ? (d.m === 2 ? 'Bull' : '25') : (d.m === 3 ? 'T' : d.m === 2 ? 'D' : '') + d.v);
+
+let dartMod = 1; // 1 = Single, 2 = Double, 3 = Triple
+
+function renderDart() {
+  setHeader('🎯 Dart', '#/add');
+  setTab('add');
+  document.body.classList.add('immersive');
+  const leg = dartLeg.load();
+  const r = replayLeg(leg);
+  const todayKey = keyOf(new Date());
+  const legsToday = state.entries.filter((e) => e.type === 'dart' && dayKey(e.date) === todayKey).length;
+  const boxes = [0, 1, 2].map((i) => {
+    const d = r.cur[i];
+    return `<div class="throw ${d ? 'on' : ''}">${d ? esc(dartLabel(d)) : ''}</div>`;
+  }).join('');
+  const visits = [...r.visits].reverse().map((v, i) => `<div class="visit ${v.bust ? 'bust' : ''} ${v.checkout ? 'co' : ''}">
+      <span class="n">${r.visits.length - i}.</span>
+      <span class="ds">${v.darts.map(dartLabel).join(' · ')}</span>
+      <span class="sc">${v.bust ? 'Bust' : v.score}</span></div>`).join('');
+
+  const keys = [];
+  for (let n = 1; n <= 20; n++) keys.push(n);
+  keys.push(25);
+  const done = r.finished;
+  view().innerHTML = `<div class="dart">
+    <div class="board">
+      <div class="rest"><div class="big">${r.display}</div><div class="lbl">Rest</div></div>
+      <div class="cur"><div class="throws">${boxes}</div><div class="sum">${r.curSum}</div></div>
+      <div class="info">
+        <div>Legs heute <b>${legsToday}</b></div>
+        <div>Darts <b>${r.thrown}</b></div>
+        <div>Ø <b>${fmtFix(r.avg, 2)}</b></div>
+      </div>
+    </div>
+    ${done ? `<div class="card finish"><div class="big-ic">🏆</div><h3>Check-out mit ${r.visits[r.visits.length - 1].score}!</h3>
+        <p>${leg.start} in <b>${r.thrown} Darts</b> · Average <b>${fmtFix(r.avg, 2)}</b></p>
+        <button class="btn" id="legSave">Speichern &amp; neues Leg</button></div>` : ''}
+    <div class="legbar">
+      <div class="seg mini">${[301, 501].map((s) => `<button data-start="${s}" class="${leg.start === s ? 'on' : ''}">${s}</button>`).join('')}</div>
+      <div class="spacer"></div>
+      ${!done && r.thrown ? '<button class="btn small secondary" id="legStop">Leg beenden</button>' : ''}
+    </div>
+    <div class="visits">${visits || '<p class="hint" style="text-align:center">Tippe die Felder an, die du getroffen hast.<br>Für Double/Triple erst DOUBLE oder TRIPLE, dann die Zahl.</p>'}</div>
+    <p class="hint" style="text-align:center"><a href="#/add/dart/manuell" style="text-decoration:underline">Nur Darts &amp; Punkte eintragen</a></p>
+  </div>
+  <div class="keypad ${done ? 'locked' : ''}">
+    <div class="nums">${keys.map((n) => `<button data-n="${n}" ${n === 25 && dartMod === 3 ? 'disabled' : ''}>${n}</button>`).join('')}</div>
+    <div class="mods">
+      <button data-n="0">0</button>
+      <button class="dbl ${dartMod === 2 ? 'on' : ''}" data-mod="2">DOUBLE</button>
+      <button class="tpl ${dartMod === 3 ? 'on' : ''}" data-mod="3">TRIPLE</button>
+      <button class="undo" id="undo" aria-label="Rückgängig" ${r.thrown ? '' : 'disabled'}>
+        <svg viewBox="0 0 24 24" width="26" height="26"><path d="M9 14L4 9l5-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>`;
+
+  const rerender = () => { const y = window.scrollY; renderDart(); window.scrollTo(0, y); };
+  $$('[data-n]').forEach((b) => {
+    b.onclick = () => {
+      if (done) return;
+      const v = Number(b.dataset.n);
+      const m = v === 0 ? 1 : dartMod;
+      leg.darts.push({ v, m });
+      dartMod = 1;
+      dartLeg.save(leg);
+      if (navigator.vibrate) navigator.vibrate(8);
+      rerender();
+    };
+  });
+  $$('[data-mod]').forEach((b) => {
+    b.onclick = () => { const m = Number(b.dataset.mod); dartMod = dartMod === m ? 1 : m; rerender(); };
+  });
+  $('#undo').onclick = () => {
+    if (dartMod !== 1) { dartMod = 1; return rerender(); }
+    leg.darts.pop(); dartLeg.save(leg); rerender();
+  };
+  $$('[data-start]').forEach((b) => {
+    b.onclick = async () => {
+      const s = Number(b.dataset.start);
+      if (s === leg.start) return;
+      if (leg.darts.length && !(await confirmDialog('Neues Leg starten?', `Das laufende Leg wird verworfen und ein ${s}-Leg gestartet.`, 'Neu starten'))) return;
+      dartLeg.save({ start: s, darts: [], startedAt: nowLocal() });
+      rerender();
+    };
+  });
+  const save = async (finished) => {
+    const r2 = replayLeg(leg);
+    const ts = Date.now();
+    const last = r2.visits[r2.visits.length - 1];
+    const e = {
+      id: uid(), type: 'dart', date: nowLocal(), note: '', createdAt: ts, updatedAt: ts,
+      data: { darts: r2.thrown, points: r2.scored, start: leg.start, finished, checkout: finished && last ? last.score : null },
+    };
+    await DB.putEntry(e);
+    state.entries.push(e); sortEntries();
+    dartLeg.save({ start: leg.start, darts: [], startedAt: nowLocal() });
+    dartMod = 1;
+    toast(finished ? `Leg gespeichert · Ø ${fmtFix(r2.avg, 2)}` : 'Leg gespeichert');
+    renderDart(); window.scrollTo(0, 0);
+  };
+  const ls = $('#legSave'); if (ls) ls.onclick = () => save(true);
+  const st = $('#legStop');
+  if (st) st.onclick = async () => {
+    const ok = await confirmDialog('Leg beenden?', `Das Leg ist noch nicht ausgecheckt. Du kannst es mit ${r.thrown} Darts und ${r.scored} Punkten (Ø ${fmtFix(r.avg, 2)}) speichern.`, 'Speichern', false);
+    if (ok) save(false);
   };
 }
 
@@ -771,11 +965,15 @@ const STATS = {
     const darts = sum(inRange, (e) => e.data.darts), pts = sum(inRange, (e) => e.data.points);
     const avgs = inRange.map((e) => dartAvg(e.data));
     const best = avgs.length ? Math.max(...avgs) : NaN;
-    return `<div class="kpis">${kpi(darts ? fmtFix((pts / darts) * 3, 2) : '–', 'Ø Average')}${kpi(fmtFix(best, 2), 'Bester Average')}${kpi(inRange.length, 'Sessions')}</div>
-      <div class="kpis two" style="margin-top:8px">${kpi(fmt(darts, 0), 'Darts geworfen')}${kpi(fmt(pts, 0), 'Punkte gesamt')}</div>
+    const legs = inRange.filter((e) => e.data.finished);
+    const bestLeg = legs.filter((e) => e.data.start === 501).sort((a, b) => a.data.darts - b.data.darts)[0]
+      || legs.sort((a, b) => a.data.darts - b.data.darts)[0];
+    const highCo = legs.reduce((m, e) => Math.max(m, e.data.checkout || 0), 0);
+    return `<div class="kpis">${kpi(darts ? fmtFix((pts / darts) * 3, 2) : '–', 'Ø Average')}${kpi(fmtFix(best, 2), 'Bester Average')}${kpi(inRange.length, 'Legs')}</div>
+      <div class="kpis" style="margin-top:8px">${kpi(fmt(darts, 0), 'Darts geworfen')}${kpi(bestLeg ? bestLeg.data.darts : '–', `Bestes Leg${bestLeg ? ' (' + bestLeg.data.start + ')' : ''}`, bestLeg ? 'Darts' : '')}${kpi(highCo || '–', 'Höchster Check-out')}</div>
       <p class="hint" style="margin:8px 4px 0">Average = Punkte ÷ Darts × 3 (3-Dart-Average). Der Gesamt-Ø ist nach Darts gewichtet.</p>
       <div style="height:14px"></div>
-      ${chartCard('Average pro Session', lineChart(asc.map((e) => ({ x: ts(e), y: dartAvg(e.data) })), { color, fmtY: (v) => fmt(v, 1) }))}
+      ${chartCard('Average pro Leg', lineChart(asc.map((e) => ({ x: ts(e), y: dartAvg(e.data) })), { color, fmtY: (v) => fmt(v, 1) }))}
       ${chartCard('Darts pro Woche', barChart(weekly(all, (e) => e.data.darts, weeks), { color, fmtY: (v) => fmt(v, 0) }))}
       ${recentCard(inRange)}`;
   },
@@ -831,7 +1029,7 @@ function renderSettings() {
     <div class="card"><h2>Gefahrenzone</h2>
       <button class="btn danger" id="wipe">Alle Daten löschen</button>
     </div>
-    <p class="hint" style="text-align:center">Pear Tracker · Version 1.1</p>`;
+    <p class="hint" style="text-align:center">Pear Tracker · Version 1.2</p>`;
 
   const renderEx = () => {
     $('#exList').innerHTML = state.customExercises.length
