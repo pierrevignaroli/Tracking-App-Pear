@@ -17,6 +17,19 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div id="splash" aria-hidden="true">
+    <svg viewBox="0 0 100 120">
+      <g class="pear">
+        <circle cx="50" cy="78" r="30" fill="#a3d65c"/>
+        <circle cx="50" cy="48" r="19" fill="#a3d65c"/>
+        <path d="M26 72 L33 52 L67 52 L74 72 Z" fill="#a3d65c"/>
+        <path d="M50 30 L54 18" stroke="#6b4a2b" stroke-width="4.5" stroke-linecap="round"/>
+        <ellipse class="leaf" cx="64" cy="16" rx="9" ry="4.5" fill="#5fae3a"/>
+        <path class="pulse" d="M30 80 H42 L46 70 L52 92 L57 76 L61 80 H70" fill="none" stroke="#12301a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </svg>
+    <div class="name">Pear Tracker</div>
+  </div>
   <header class="topbar">
     <button class="back" id="backBtn" hidden aria-label="Zurück">
       <svg viewBox="0 0 24 24" width="24" height="24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -64,6 +77,21 @@
       }
       Promise.all(tasks).catch(function () {}).then(function () { location.replace(location.pathname + '?r=' + Date.now()); });
     };
+    // Startanimation: mindestens kurz zeigen, ausblenden sobald die App bereit ist (spätestens nach 2,5 s)
+    (function () {
+      var t0 = Date.now();
+      function hide() {
+        var s = document.getElementById('splash');
+        if (!s || s.className === 'out') return;
+        s.className = 'out';
+        setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, 450);
+      }
+      (function wait() {
+        var age = Date.now() - t0;
+        if ((window.__pearReady && age >= 1100) || age >= 2500) return hide();
+        setTimeout(wait, 80);
+      })();
+    })();
     setTimeout(function () {
       if (window.__pearReady) return;
       var v = document.getElementById('view');
