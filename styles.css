@@ -275,7 +275,8 @@ body.immersive main { padding-bottom: calc(320px + env(safe-area-inset-bottom));
 .dart .info { text-align: right; font-size: 13px; color: var(--muted); display: grid; gap: 4px; }
 .dart .info b { color: var(--text); font-size: 17px; margin-left: 4px; font-variant-numeric: tabular-nums; }
 .dart .legbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.dart .seg.mini { margin: 0; width: 140px; }
+.dart .seg.mini { margin: 0; width: 230px; }
+.dart .seg.mini button { font-size: 13px; }
 .dart .visits { display: grid; gap: 6px; margin-bottom: 10px; }
 .dart .visit { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 9px 12px; }
 .dart .visit .n { color: var(--muted); font-size: 13px; width: 26px; }
@@ -310,3 +311,23 @@ body.immersive main { padding-bottom: calc(320px + env(safe-area-inset-bottom));
 @media (max-width: 360px) { .dart .rest .big { font-size: 42px; } .dart .throw { width: 36px; } }
 
 body.immersive .toast { bottom: calc(300px + env(safe-area-inset-bottom)); }
+
+/* Startanimation */
+#splash {
+  position: fixed; inset: 0; z-index: 100; background: var(--bg);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  transition: opacity .4s ease, transform .4s ease;
+}
+#splash.out { opacity: 0; transform: scale(1.04); pointer-events: none; }
+#splash svg { width: 132px; height: 132px; overflow: visible; }
+#splash .pear { transform-origin: 50% 60%; animation: pear-pop .7s cubic-bezier(.2, 1.5, .4, 1) both; }
+#splash .leaf { transform-origin: 62px 18px; animation: leaf-wave .9s ease-in-out .35s both; }
+#splash .pulse { stroke-dasharray: 160; stroke-dashoffset: 160; animation: pulse-draw .6s ease-out .45s forwards; }
+#splash .name { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; opacity: 0; animation: name-up .45s ease-out .6s forwards; }
+@keyframes pear-pop { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes leaf-wave { 0% { transform: rotate(-25deg); } 50% { transform: rotate(12deg); } 100% { transform: rotate(0); } }
+@keyframes pulse-draw { to { stroke-dashoffset: 0; } }
+@keyframes name-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  #splash .pear, #splash .leaf, #splash .pulse, #splash .name { animation: none; opacity: 1; stroke-dashoffset: 0; }
+}

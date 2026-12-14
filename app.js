@@ -144,14 +144,16 @@ const SPORTS = {
     summary: (d) => `${fmtFix(d.weight, 1)} kg`,
   },
   dart: {
-    name: 'Dart', icon: '🎯', color: '#ff5c8a', sub: '501-Zähler → Average',
+    name: 'Dart', icon: '🎯', color: '#ff5c8a', sub: '501-Zähler, 99-Darts-Training',
     fields: [
       { k: 'darts', label: 'Anzahl Darts', unit: 'Darts', int: true, gt0: true, half: true },
       { k: 'points', label: 'Gesamtpunktzahl', unit: 'Pkt.', int: true, min: 0, half: true },
     ],
     calc: (d) => [['3-Dart-Average', d.darts > 0 && Number.isFinite(d.points) ? fmtFix(dartAvg(d), 2) : null]],
-    title: (e) => (e.data.start ? `Dart ${e.data.start}` : 'Dart'),
-    summary: (d) => (d.start
+    title: (e) => (e.data.mode === '99' ? 'Dart 99er-Training' : e.data.start ? `Dart ${e.data.start}` : 'Dart'),
+    summary: (d) => (d.mode === '99'
+      ? `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.points} Pkt.`
+      : d.start
       ? `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.finished ? `Check-out ${d.checkout}` : 'nicht ausgecheckt'}`
       : `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.points} Pkt.`),
   },
@@ -657,7 +659,23 @@ const dartLeg = {
 };
 
 /** Wurf-Liste nachspielen: Aufnahmen, Rest, Bust und Checkout bestimmen. */
+const DARTS_99 = 99;
+const is99 = (leg) => leg.start === DARTS_99;
+
 function replayLeg(leg) {
+  if (is99(leg)) {
+    // Scoring-Training: einfach Punkte sammeln, kein Bust, nach 99 Darts fertig
+    const visits = [];
+    let cur = [];
+    for (const d of leg.darts.slice(0, DARTS_99)) {
+      cur.push(d);
+      if (cur.length === 3) { visits.push({ darts: cur, score: cur.reduce((a, x) => a + x.v * x.m, 0) }); cur = []; }
+    }
+    const thrown = Math.min(leg.darts.length, DARTS_99);
+    const scored = leg.darts.slice(0, DARTS_99).reduce((a, x) => a + x.v * x.m, 0);
+    const curSum = cur.reduce((a, x) => a + x.v * x.m, 0);
+    return { visits, cur, curSum, remaining: 0, display: DARTS_99 - thrown, finished: thrown >= DARTS_99, thrown, scored, avg: thrown ? (scored / thrown) * 3 : 0 };
+  }
   let remaining = leg.start;
   const visits = [];
   let cur = [], finished = false;
@@ -693,7 +711,10 @@ function renderDart() {
   const leg = dartLeg.load();
   const r = replayLeg(leg);
   const todayKey = keyOf(new Date());
-  const legsToday = state.entries.filter((e) => e.type === 'dart' && dayKey(e.date) === todayKey).length;
+  const legsToday = state.entries.filter((e) => e.type === 'dart' && dayKey(e.date) === todayKey && (e.data.mode === '99') === is99(leg)).length;
+  const mode99 = is99(leg);
+  const prev99 = mode99 ? state.entries.filter((e) => e.type === 'dart' && e.data.mode === '99' && e.data.darts >= DARTS_99) : [];
+  const best99 = prev99.length ? Math.max(...prev99.map((e) => dartAvg(e.data))) : NaN;
   const boxes = [0, 1, 2].map((i) => {
     const d = r.cur[i];
     return `<div class="throw ${d ? 'on' : ''}">${d ? esc(dartLabel(d)) : ''}</div>`;
@@ -709,23 +730,27 @@ function renderDart() {
   const done = r.finished;
   view().innerHTML = `<div class="dart">
     <div class="board">
-      <div class="rest"><div class="big">${r.display}</div><div class="lbl">Rest</div></div>
+      <div class="rest"><div class="big">${r.display}</div><div class="lbl">${mode99 ? 'Darts übrig' : 'Rest'}</div></div>
       <div class="cur"><div class="throws">${boxes}</div><div class="sum">${r.curSum}</div></div>
       <div class="info">
-        <div>Legs heute <b>${legsToday}</b></div>
-        <div>Darts <b>${r.thrown}</b></div>
+        <div>${mode99 ? 'Trainings heute' : 'Legs heute'} <b>${legsToday}</b></div>
+        <div>${mode99 ? 'Punkte' : 'Darts'} <b>${mode99 ? r.scored : r.thrown}</b></div>
         <div>Ø <b>${fmtFix(r.avg, 2)}</b></div>
       </div>
     </div>
-    ${done ? `<div class="card finish"><div class="big-ic">🏆</div><h3>Check-out mit ${r.visits[r.visits.length - 1].score}!</h3>
+    ${done && !mode99 ? `<div class="card finish"><div class="big-ic">🏆</div><h3>Check-out mit ${r.visits[r.visits.length - 1].score}!</h3>
         <p>${leg.start} in <b>${r.thrown} Darts</b> · Average <b>${fmtFix(r.avg, 2)}</b></p>
         <button class="btn" id="legSave">Speichern &amp; neues Leg</button></div>` : ''}
+    ${done && mode99 ? `<div class="card finish"><div class="big-ic">${Number.isFinite(best99) && r.avg > best99 ? '🏆' : '🎯'}</div><h3>99 Darts geschafft!</h3>
+        <p>Average <b>${fmtFix(r.avg, 2)}</b> · ${r.scored} Punkte${Number.isFinite(best99) ? `<br>${r.avg > best99 ? 'Neuer Bestwert!' : `Bestwert bisher: ${fmtFix(best99, 2)}`}` : ''}</p>
+        <button class="btn" id="legSave">Speichern &amp; neues Training</button></div>` : ''}
     <div class="legbar">
-      <div class="seg mini">${[301, 501].map((s) => `<button data-start="${s}" class="${leg.start === s ? 'on' : ''}">${s}</button>`).join('')}</div>
+      <div class="seg mini">${[[301, '301'], [501, '501'], [DARTS_99, '99 Darts']].map(([s, l]) => `<button data-start="${s}" class="${leg.start === s ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="spacer"></div>
-      ${!done && r.thrown ? '<button class="btn small secondary" id="legStop">Leg beenden</button>' : ''}
+      ${!done && r.thrown ? `<button class="btn small secondary" id="legStop">${mode99 ? 'Beenden' : 'Leg beenden'}</button>` : ''}
     </div>
-    <div class="visits">${visits || '<p class="hint" style="text-align:center">Tippe die Felder an, die du getroffen hast.<br>Für Double/Triple erst DOUBLE oder TRIPLE, dann die Zahl.</p>'}</div>
+    ${mode99 && !r.thrown ? `<p class="hint" style="text-align:center;margin-top:0"><b>99-Darts-Training:</b> Wirf 99 Darts auf das, was du trainieren willst (z. B. die 20). Am Ende wird dein Average gespeichert, so siehst du in der Statistik, ob dein Scoring besser wird.${Number.isFinite(best99) ? `<br>Bestwert bisher: <b>${fmtFix(best99, 2)}</b>` : ''}</p>` : ''}
+    <div class="visits">${visits || (mode99 ? '' : '<p class="hint" style="text-align:center">Tippe die Felder an, die du getroffen hast.<br>Für Double/Triple erst DOUBLE oder TRIPLE, dann die Zahl.</p>')}</div>
     <p class="hint" style="text-align:center"><a href="#/add/dart/manuell" style="text-decoration:underline">Nur Darts &amp; Punkte eintragen</a></p>
   </div>
   <div class="keypad ${done ? 'locked' : ''}">
@@ -744,12 +769,12 @@ function renderDart() {
   $$('[data-n]').forEach((b) => {
     b.onclick = () => {
       if (done) return;
+      if (navigator.vibrate) navigator.vibrate(8);
       const v = Number(b.dataset.n);
       const m = v === 0 ? 1 : dartMod;
       leg.darts.push({ v, m });
       dartMod = 1;
       dartLeg.save(leg);
-      if (navigator.vibrate) navigator.vibrate(8);
       rerender();
     };
   });
@@ -764,7 +789,8 @@ function renderDart() {
     b.onclick = async () => {
       const s = Number(b.dataset.start);
       if (s === leg.start) return;
-      if (leg.darts.length && !(await confirmDialog('Neues Leg starten?', `Das laufende Leg wird verworfen und ein ${s}-Leg gestartet.`, 'Neu starten'))) return;
+      const what = s === DARTS_99 ? 'ein 99-Darts-Training' : `ein ${s}-Leg`;
+      if (leg.darts.length && !(await confirmDialog('Neu starten?', `${is99(leg) ? 'Das laufende Training' : 'Das laufende Leg'} wird verworfen und ${what} gestartet.`, 'Neu starten'))) return;
       dartLeg.save({ start: s, darts: [], startedAt: nowLocal() });
       rerender();
     };
@@ -775,19 +801,23 @@ function renderDart() {
     const last = r2.visits[r2.visits.length - 1];
     const e = {
       id: uid(), type: 'dart', date: nowLocal(), note: '', createdAt: ts, updatedAt: ts,
-      data: { darts: r2.thrown, points: r2.scored, start: leg.start, finished, checkout: finished && last ? last.score : null },
+      data: is99(leg)
+        ? { darts: r2.thrown, points: r2.scored, start: DARTS_99, mode: '99', finished: false, complete: r2.thrown >= DARTS_99 }
+        : { darts: r2.thrown, points: r2.scored, start: leg.start, finished, checkout: finished && last ? last.score : null },
     };
     await DB.putEntry(e);
     state.entries.push(e); sortEntries();
     dartLeg.save({ start: leg.start, darts: [], startedAt: nowLocal() });
     dartMod = 1;
-    toast(finished ? `Leg gespeichert · Ø ${fmtFix(r2.avg, 2)}` : 'Leg gespeichert');
+    toast(is99(leg) ? `Training gespeichert · Ø ${fmtFix(r2.avg, 2)}` : finished ? `Leg gespeichert · Ø ${fmtFix(r2.avg, 2)}` : 'Leg gespeichert');
     renderDart(); window.scrollTo(0, 0);
   };
   const ls = $('#legSave'); if (ls) ls.onclick = () => save(true);
   const st = $('#legStop');
   if (st) st.onclick = async () => {
-    const ok = await confirmDialog('Leg beenden?', `Das Leg ist noch nicht ausgecheckt. Du kannst es mit ${r.thrown} Darts und ${r.scored} Punkten (Ø ${fmtFix(r.avg, 2)}) speichern.`, 'Speichern', false);
+    const ok = is99(leg)
+      ? await confirmDialog('Training vorzeitig beenden?', `Du hast ${r.thrown} von 99 Darts geworfen (Ø ${fmtFix(r.avg, 2)}). Gespeichert wird es trotzdem, im 99er-Verlauf zählen aber nur vollständige Trainings.`, 'Speichern', false)
+      : await confirmDialog('Leg beenden?', `Das Leg ist noch nicht ausgecheckt. Du kannst es mit ${r.thrown} Darts und ${r.scored} Punkten (Ø ${fmtFix(r.avg, 2)}) speichern.`, 'Speichern', false);
     if (ok) save(false);
   };
 }
@@ -985,15 +1015,25 @@ const STATS = {
     const darts = sum(inRange, (e) => e.data.darts), pts = sum(inRange, (e) => e.data.points);
     const avgs = inRange.map((e) => dartAvg(e.data));
     const best = avgs.length ? Math.max(...avgs) : NaN;
-    const legs = inRange.filter((e) => e.data.finished);
+    const legs = inRange.filter((e) => e.data.finished && e.data.mode !== '99');
+    const x01 = asc.filter((e) => e.data.mode !== '99');
+    const t99all = all.filter((e) => e.data.mode === '99' && e.data.darts >= DARTS_99);
+    const t99 = asc.filter((e) => e.data.mode === '99' && e.data.darts >= DARTS_99);
+    const avg99 = t99.map((e) => dartAvg(e.data));
+    const card99 = t99all.length ? `<div class="card"><h2>99-Darts-Training</h2>
+        <div class="kpis">${kpi(avg99.length ? fmtFix(avg99[avg99.length - 1], 2) : '–', 'Letzter Ø')}${kpi(avg99.length ? fmtFix(Math.max(...avg99), 2) : '–', 'Bester Ø')}${kpi(t99.length, 'Trainings')}</div>
+        ${avg99.length >= 2 ? (() => { const n = Math.min(3, Math.floor(avg99.length / 2)); const a = avg99.slice(0, n).reduce((x, y) => x + y, 0) / n, b = avg99.slice(-n).reduce((x, y) => x + y, 0) / n; const d = b - a; return `<p class="small" style="margin:10px 2px 0">${d >= 0 ? '📈' : '📉'} Trend: <b>${d >= 0 ? '+' : ''}${fmtFix(d, 2)}</b> (Ø der letzten ${n} gegenüber den ersten ${n} im Zeitraum)</p>`; })() : ''}
+        <h2 style="margin-top:16px">Average pro Training</h2>
+        ${lineChart(t99.map((e) => ({ x: ts(e), y: dartAvg(e.data) })), { color, fmtY: (v) => fmt(v, 1) })}</div>` : '';
     const bestLeg = legs.filter((e) => e.data.start === 501).sort((a, b) => a.data.darts - b.data.darts)[0]
       || legs.sort((a, b) => a.data.darts - b.data.darts)[0];
     const highCo = legs.reduce((m, e) => Math.max(m, e.data.checkout || 0), 0);
-    return `<div class="kpis">${kpi(darts ? fmtFix((pts / darts) * 3, 2) : '–', 'Ø Average')}${kpi(fmtFix(best, 2), 'Bester Average')}${kpi(inRange.length, 'Legs')}</div>
+    return `<div class="kpis">${kpi(darts ? fmtFix((pts / darts) * 3, 2) : '–', 'Ø Average')}${kpi(fmtFix(best, 2), 'Bester Average')}${kpi(inRange.length, 'Legs & Trainings')}</div>
       <div class="kpis" style="margin-top:8px">${kpi(fmt(darts, 0), 'Darts geworfen')}${kpi(bestLeg ? bestLeg.data.darts : '–', `Bestes Leg${bestLeg ? ' (' + bestLeg.data.start + ')' : ''}`, bestLeg ? 'Darts' : '')}${kpi(highCo || '–', 'Höchster Check-out')}</div>
       <p class="hint" style="margin:8px 4px 0">Average = Punkte ÷ Darts × 3 (3-Dart-Average). Der Gesamt-Ø ist nach Darts gewichtet.</p>
       <div style="height:14px"></div>
-      ${chartCard('Average pro Leg', lineChart(asc.map((e) => ({ x: ts(e), y: dartAvg(e.data) })), { color, fmtY: (v) => fmt(v, 1) }))}
+      ${card99}
+      ${x01.length ? chartCard('Average pro Leg (301/501)', lineChart(x01.map((e) => ({ x: ts(e), y: dartAvg(e.data) })), { color, fmtY: (v) => fmt(v, 1) })) : ''}
       ${chartCard('Darts pro Woche', barChart(weekly(all, (e) => e.data.darts, weeks), { color, fmtY: (v) => fmt(v, 0) }))}
       ${recentCard(inRange)}`;
   },
@@ -1049,7 +1089,7 @@ function renderSettings() {
     <div class="card"><h2>Gefahrenzone</h2>
       <button class="btn danger" id="wipe">Alle Daten löschen</button>
     </div>
-    <p class="hint" style="text-align:center">Pear Tracker · Version 1.3</p>`;
+    <p class="hint" style="text-align:center">Pear Tracker · Version 1.4</p>`;
 
   const renderEx = () => {
     $('#exList').innerHTML = state.customExercises.length
