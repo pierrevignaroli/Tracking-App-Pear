@@ -1,7 +1,7 @@
 // Service Worker: macht die App offline nutzbar.
 // Strategie: zuerst das Netz (mit kurzer Wartezeit), sonst der Cache.
 // So kommen Updates sofort an und ein alter Stand kann nicht „hängen bleiben“.
-const CACHE = 'pear-tracker-v5';
+const CACHE = 'pear-tracker-v6';
 const NETWORK_TIMEOUT_MS = 2500;
 const ASSETS = [
   './',
@@ -9,6 +9,8 @@ const ASSETS = [
   './styles.css',
   './app.js',
   './db.js',
+  './buddy.js',
+  './pushcam.js',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
