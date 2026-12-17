@@ -1,4 +1,5 @@
 import { DB } from './db.js';
+import { MILESTONES, levelOf, buddySvg } from './buddy.js';
 
 /* ============================================================
    Hilfsfunktionen
@@ -157,6 +158,12 @@ const SPORTS = {
       ? `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.finished ? `Check-out ${d.checkout}` : 'nicht ausgecheckt'}`
       : `Ø ${fmtFix(dartAvg(d), 2)} · ${d.darts} Darts · ${d.points} Pkt.`),
   },
+  pushup: {
+    name: 'Liegestütze', icon: '💪', color: '#2ec4b6', sub: 'Zählen, Meilensteine, Charakter',
+    fields: [{ k: 'reps', label: 'Anzahl Liegestütze', unit: 'Stück', int: true, gt0: true, steps: [-5, -1, 1, 5] }],
+    calc: () => [],
+    summary: (d) => `${fmt(d.reps, 0)} Liegestütze${d.source === 'kamera' ? ' · 📷 gezählt' : ''}`,
+  },
 };
 const SPORT_KEYS = Object.keys(SPORTS);
 
@@ -167,6 +174,7 @@ const dartAvg = (d) => (d.points / d.darts) * 3;
 const durationOf = (e) => (e.data && e.data.duration > 0 ? e.data.duration : 0);
 const distanceOf = (e) => (['bike', 'treadmill', 'run'].includes(e.type) && e.data.distance > 0 ? e.data.distance : 0);
 const isTraining = (e) => e.type !== 'weight';
+const pushTotal = () => state.entries.reduce((s, e) => s + (e.type === 'pushup' && e.data.reps > 0 ? e.data.reps : 0), 0);
 
 /* ============================================================
    Zustand
@@ -218,6 +226,7 @@ function nextExercise() {
    UI-Grundlagen: Toast, Modal, Router
    ============================================================ */
 let toastTimer;
+let viewCleanup = null; // z. B. Kamera ausschalten, wenn die Seite verlassen wird
 function toast(msg) {
   const t = $('#toast');
   t.textContent = msg;
@@ -274,12 +283,15 @@ function route() {
 function routeInner() {
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
   const [p0, p1, p2] = parts;
+  if (viewCleanup) { const c = viewCleanup; viewCleanup = null; try { c(); } catch (e) { console.warn(e); } }
   window.scrollTo(0, 0);
-  document.body.classList.remove('immersive');
+  document.body.classList.remove('immersive', 'camera');
   switch (p0) {
     case '': return renderHome();
     case 'add':
       if (p1 === 'dart' && p2 !== 'manuell') return renderDart();
+      if (p1 === 'pushup' && p2 === 'kamera') return renderPushCam();
+      if (p1 === 'pushup' && p2 !== 'manuell') return renderPushup();
       return p1 && SPORTS[p1] ? renderForm(p1) : renderAddPicker();
     case 'edit': {
       const e = state.entries.find((x) => x.id === p1);
@@ -430,9 +442,11 @@ function sportTile(t) {
         break;
       }
       case 'dart': big = `Ø ${fmtFix(dartAvg(last.data), 2)}`; sub = `letzter Average · ${fmtDay(last.date)}`; break;
+      case 'pushup': { const lv = levelOf(pushTotal()); big = `${fmt(pushTotal(), 0)} gesamt`; sub = `Stufe ${lv.level} · ${lv.name}`; break; }
     }
   }
   return `<div class="tile" data-stat="${t}" style="--c:${sp.color}">
+    ${t === 'pushup' ? `<div class="tile-buddy">${buddySvg(levelOf(pushTotal()).strength, { size: 58, anim: false })}</div>` : ''}
     <div class="row"><span class="ic">${sp.icon}</span><span class="name">${sp.name}</span></div>
     <div class="big">${esc(big)}</div><div class="sub">${esc(sub)}</div></div>`;
 }
@@ -823,6 +837,286 @@ function renderDart() {
 }
 
 /* ============================================================
+   Liegestütze: Eingabe, Meilensteine, Charakter
+   ============================================================ */
+const PUSH_QUICK = [10, 15, 20, 25, 30, 50];
+
+/** Wann wurde welcher Meilenstein erreicht? (Datum des Eintrags, mit dem die Summe drüber kam) */
+function milestoneDates() {
+  const asc = byType('pushup').slice().reverse();
+  const out = {};
+  let total = 0, i = 0;
+  for (const e of asc) {
+    total += e.data.reps > 0 ? e.data.reps : 0;
+    while (i < MILESTONES.length && total >= MILESTONES[i].n) { out[MILESTONES[i].n] = e.date; i++; }
+  }
+  return out;
+}
+
+function achievementsHtml(total) {
+  const dates = milestoneDates();
+  return `<div class="ach-grid">${MILESTONES.map((m) => {
+    const got = total >= m.n;
+    return `<div class="ach ${got ? 'got' : ''}">
+      <div class="ic">${got ? m.icon : '🔒'}</div>
+      <div class="n">${fmt(m.n, 0)}</div>
+      <div class="nm">${esc(m.name)}</div>
+      <div class="dt">${got ? (dates[m.n] ? esc(fmtDay(dates[m.n])) : 'geschafft') : `noch ${fmt(m.n - total, 0)}`}</div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function pushHeroHtml(total) {
+  const lv = levelOf(total);
+  return `<div class="card push-hero">
+    <div class="buddy-wrap">${buddySvg(lv.strength, { size: 170 })}</div>
+    <div class="lvl">Stufe ${lv.level} von ${MILESTONES.length} · <b>${esc(lv.name)}</b></div>
+    <div class="total"><b>${fmt(total, 0)}</b> Liegestütze insgesamt</div>
+    ${lv.next
+      ? `<div class="bar"><i style="width:${(lv.frac * 100).toFixed(1)}%"></i></div>
+         <div class="small muted">Noch <b style="color:var(--text)">${fmt(lv.missing, 0)}</b> bis ${lv.next.icon} ${fmt(lv.next.n, 0)} · ${esc(lv.next.name)}</div>`
+      : '<div class="small muted">Alle Meilensteine geschafft. Du bist eine Legende! 👑</div>'}
+  </div>`;
+}
+
+/** Speichert Liegestütze und feiert, falls dabei ein Meilenstein geknackt wurde. */
+async function savePushups(reps, source) {
+  const before = pushTotal();
+  const ts = Date.now();
+  const e = { id: uid(), type: 'pushup', date: nowLocal(), note: '', createdAt: ts, updatedAt: ts, data: { reps, source } };
+  await DB.putEntry(e);
+  state.entries.push(e); sortEntries();
+  const after = pushTotal();
+  const reached = MILESTONES.filter((m) => before < m.n && after >= m.n);
+  if (reached.length) celebrate(reached[reached.length - 1], after);
+  else toast(`${reps} Liegestütze gespeichert ✓`);
+}
+
+function celebrate(m, total) {
+  const lv = levelOf(total);
+  const modal = $('#modal');
+  const confetti = Array.from({ length: 26 }, (_, i) => `<i style="left:${(i * 37) % 100}%;animation-delay:${(i % 7) * 0.12}s;background:${['#a3d65c', '#ffd23f', '#ff5c8a', '#4aa8ff', '#2ec4b6'][i % 5]}"></i>`).join('');
+  modal.innerHTML = `<div class="sheet celebrate" role="dialog" aria-modal="true">
+    <div class="confetti">${confetti}</div>
+    <div class="badge-big">${m.icon}</div>
+    <h3>${esc(m.text)} geschafft!</h3>
+    <div class="buddy-wrap">${buddySvg(lv.strength, { size: 150 })}</div>
+    <p>Neue Stufe: <b>${esc(m.name)}</b>. Dein Pear ist stärker geworden!${lv.next ? `<br>Nächstes Ziel: ${lv.next.icon} ${fmt(lv.next.n, 0)}` : ''}</p>
+    <button class="btn" data-ok>Weiter</button></div>`;
+  modal.hidden = false;
+  if (navigator.vibrate) navigator.vibrate([30, 60, 30]);
+  const close = () => { modal.hidden = true; modal.innerHTML = ''; };
+  $('[data-ok]', modal).onclick = close;
+  modal.onclick = (ev) => { if (ev.target === modal) close(); };
+}
+
+function renderPushup() {
+  setHeader('💪 Liegestütze', '#/add'); setTab('add');
+  const total = pushTotal();
+  const todayKey = keyOf(new Date());
+  const today = byType('pushup').filter((e) => dayKey(e.date) === todayKey);
+  const todaySum = today.reduce((s, e) => s + e.data.reps, 0);
+  const last = byType('pushup')[0];
+  const start = last ? last.data.reps : 20;
+
+  view().innerHTML = `${pushHeroHtml(total)}
+    <div class="card push-add">
+      <h2>Eintragen</h2>
+      <div class="push-num">
+        <button type="button" data-d="-1" aria-label="Eins weniger">−</button>
+        <input type="text" id="pushN" class="num" inputmode="numeric" pattern="[0-9]*" value="${start}" autocomplete="off" aria-label="Anzahl Liegestütze">
+        <button type="button" data-d="1" aria-label="Eins mehr">+</button>
+      </div>
+      <div class="push-quick">${PUSH_QUICK.map((n) => `<button type="button" data-q="${n}">${n}</button>`).join('')}</div>
+      <div class="error-msg" id="err" hidden></div>
+      <button class="btn" id="pushSave">Speichern</button>
+      <a class="btn secondary" href="#/add/pushup/kamera">📷 Mit der Kamera zählen</a>
+      <p class="hint" style="text-align:center;margin:4px 0 0">Heute schon <b style="color:var(--text)">${fmt(todaySum, 0)}</b> · Datum ändern oder löschen geht über den Verlauf.</p>
+    </div>
+    <div class="section-title">Meilensteine</div>
+    ${achievementsHtml(total)}
+    ${today.length ? `<div class="section-title">Heute</div><div class="list">${today.map((e) => entryItem(e)).join('')}</div>` : ''}`;
+
+  const inp = $('#pushN');
+  const get = () => { const v = num(inp.value); return Number.isFinite(v) ? Math.round(v) : 0; };
+  $$('[data-d]').forEach((b) => { b.onclick = () => { inp.value = Math.max(1, get() + Number(b.dataset.d)); }; });
+  $$('[data-q]').forEach((b) => { b.onclick = () => { inp.value = b.dataset.q; }; });
+  $('#pushSave').onclick = async () => {
+    const n = get();
+    const err = $('#err');
+    if (!(n > 0) || !Number.isInteger(num(inp.value))) { err.hidden = false; err.textContent = 'Bitte eine ganze Zahl größer als 0 eingeben.'; inp.classList.add('err'); return; }
+    await savePushups(n, 'manuell');
+    renderPushup();
+  };
+  bindEditLinks(view());
+}
+
+/* ---------- Kamera-Zähler ---------- */
+const SOUND_KEY = 'pear-push-sound';
+const SOUND_MODES = [['voice', '🗣️', 'Ansage'], ['beep', '🔔', 'Ton'], ['off', '🔇', 'Stumm']];
+
+function renderPushCam() {
+  setHeader('📷 Liegestütze zählen', '#/add/pushup'); setTab('add');
+  document.body.classList.add('immersive', 'camera');
+  let facing = 'user';
+  let sound = localStorage.getItem(SOUND_KEY) || 'voice';
+  let session = null, wakeLock = null, audio = null, alive = true, count = 0;
+
+  view().innerHTML = `<div class="pcam">
+    <video playsinline muted autoplay></video><canvas></canvas>
+    <div class="pcam-top">
+      <button id="pcClose" aria-label="Schließen">✕</button>
+      <div class="spacer"></div>
+      <button id="pcSound"></button>
+      <button id="pcFlip" aria-label="Kamera wechseln">🔄</button>
+    </div>
+    <div class="pcam-count" hidden><div class="n" id="pcN">0</div><div class="l">Liegestütze</div><div class="st" id="pcHint"></div></div>
+    <div class="pcam-depth" hidden><i id="pcDepth"></i></div>
+    <div class="pcam-bottom" hidden>
+      <button class="mini" id="pcMinus" aria-label="Eins weniger">−1</button>
+      <button class="btn" id="pcDone">Fertig</button>
+      <button class="mini" id="pcPlus" aria-label="Eins mehr">+1</button>
+    </div>
+    <div class="pcam-intro" id="pcIntro">
+      <div class="card">
+        <h3>So zählt die Kamera mit</h3>
+        <ol>
+          <li>iPhone <b>quer</b> auf den Boden stellen (z. B. an eine Wand oder Flasche gelehnt), Bildschirm zu dir.</li>
+          <li>Etwa <b>1,5–2 Meter</b> Abstand, so dass du <b>von der Seite</b> komplett im Bild bist.</li>
+          <li>Auf „Start“ tippen, in Position gehen und loslegen. Gezählt wird, wenn die Arme <b>gebeugt und wieder gestreckt</b> sind.</li>
+        </ol>
+        <p class="small muted">Das Kamerabild bleibt auf deinem iPhone und wird nirgends hingeschickt. Beim allerersten Mal lädt die App die Bilderkennung (ca. 20 MB), danach geht es auch ohne Internet.</p>
+        <div class="error-msg" id="pcErr" hidden></div>
+        <button class="btn" id="pcStart">Start</button>
+        <a class="btn secondary" href="#/add/pushup">Lieber von Hand eintragen</a>
+      </div>
+    </div>
+    <div class="pcam-status" id="pcStatus" hidden></div>
+  </div>`;
+
+  const root = $('.pcam'), video = $('video', root), canvas = $('canvas', root);
+  const setStatus = (t) => { const s = $('#pcStatus'); s.hidden = !t; s.textContent = t || ''; };
+  const showSound = () => { const m = SOUND_MODES.find((x) => x[0] === sound) || SOUND_MODES[0]; $('#pcSound').textContent = `${m[1]} ${m[2]}`; };
+  showSound();
+
+  const beep = () => {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; o.type = 'sine';
+      g.gain.setValueAtTime(0.0001, audio.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.4, audio.currentTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.18);
+      o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.2);
+    } catch (e) { /* egal */ }
+  };
+  const say = (text) => {
+    try {
+      if (!window.speechSynthesis) return beep();
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'de-DE'; u.rate = 1.15;
+      speechSynthesis.speak(u);
+    } catch (e) { beep(); }
+  };
+  const announce = (n) => {
+    if (sound === 'voice') {
+      const before = pushTotal(); // noch ohne die laufende Runde
+      const ms = MILESTONES.find((m) => before + n === m.n);
+      say(ms ? `${n}! Meilenstein ${ms.n} geknackt!` : String(n));
+    } else if (sound === 'beep') beep();
+  };
+
+  const setCount = (n) => {
+    count = Math.max(0, n);
+    const el = $('#pcN');
+    el.textContent = count;
+    el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+  };
+
+  const stopAll = () => {
+    if (session) { session.stop(); session = null; }
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) { /* egal */ }
+  };
+  viewCleanup = () => { alive = false; stopAll(); if (audio) { audio.close().catch(() => {}); audio = null; } };
+
+  const start = async () => {
+    $('#pcErr').hidden = true;
+    $('#pcStart').disabled = true;
+    // Ton freischalten (iOS erlaubt Ton nur nach einem Tipp)
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) { /* egal */ }
+    if (sound === 'voice' && window.speechSynthesis) say('Los geht’s');
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('Keine Kamera verfügbar'), { name: 'NoCamera' });
+      const { startCounter } = await import('./pushcam.js');
+      const s = await startCounter({
+        video, canvas, facing,
+        onStatus: setStatus,
+        onRep: (n) => { setCount(n); announce(n); if (navigator.vibrate) navigator.vibrate(15); },
+        onFrame: ({ seen, ready, depth, phase }) => {
+          $('#pcDepth').style.height = `${Math.round(depth * 100)}%`;
+          $('#pcDepth').classList.toggle('deep', depth >= 1);
+          $('#pcHint').textContent = !seen ? 'Komm ganz ins Bild (von der Seite)' : !ready ? 'Geh in die Liegestütz-Position' : phase === 'wait' ? 'Arme strecken zum Starten' : phase === 'down' ? 'Und hoch!' : 'Runter …';
+        },
+      });
+      if (!alive) { s.stop(); return; }
+      session = s;
+      session.setCount(count);
+      video.classList.toggle('mirror', facing === 'user');
+      canvas.classList.toggle('mirror', facing === 'user');
+      $('#pcIntro').hidden = true;
+      $('.pcam-count').hidden = false; $('.pcam-depth').hidden = false; $('.pcam-bottom').hidden = false;
+      try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { /* egal */ }
+    } catch (err) {
+      console.error(err);
+      setStatus('');
+      $('#pcIntro').hidden = false;
+      const name = err && err.name;
+      $('#pcErr').hidden = false;
+      $('#pcErr').textContent = name === 'NotAllowedError'
+        ? 'Kein Zugriff auf die Kamera. Erlaube ihn, wenn das iPhone fragt. Falls du „Nicht erlauben“ gewählt hast: App ganz schließen, neu öffnen und nochmal versuchen.'
+        : name === 'NotFoundError' || name === 'NoCamera' || name === 'OverconstrainedError'
+          ? 'Es wurde keine passende Kamera gefunden.'
+          : 'Die Bilderkennung konnte nicht geladen werden. Beim ersten Mal braucht die App Internet (WLAN empfohlen), danach geht es auch offline.';
+      $('#pcStart').disabled = false;
+    }
+  };
+
+  const finish = async () => {
+    const n = count;
+    stopAll();
+    if (!n) { go('#/add/pushup'); return; }
+    const ok = await confirmDialog(`${n} Liegestütze speichern?`, 'Falls sich die Kamera verzählt hat, kannst du den Eintrag danach im Verlauf korrigieren.', 'Speichern', false);
+    if (!ok) {
+      if (await confirmDialog('Verwerfen?', `Die ${n} gezählten Liegestütze werden nicht gespeichert.`, 'Verwerfen')) go('#/add/pushup');
+      else finish();
+      return;
+    }
+    await savePushups(n, 'kamera');
+    go('#/add/pushup');
+  };
+
+  $('#pcStart').onclick = start;
+  $('#pcClose').onclick = () => (count ? finish() : go('#/add/pushup'));
+  $('#pcDone').onclick = finish;
+  $('#pcMinus').onclick = () => { setCount(count - 1); if (session) session.setCount(count); };
+  $('#pcPlus').onclick = () => { setCount(count + 1); if (session) session.setCount(count); };
+  $('#pcSound').onclick = () => {
+    const i = SOUND_MODES.findIndex((x) => x[0] === sound);
+    sound = SOUND_MODES[(i + 1) % SOUND_MODES.length][0];
+    localStorage.setItem(SOUND_KEY, sound);
+    showSound();
+    if (sound === 'beep') beep(); else if (sound === 'voice') say('Ansage an');
+  };
+  $('#pcFlip').onclick = async () => {
+    facing = facing === 'user' ? 'environment' : 'user';
+    if (session) { session.stop(); session = null; await start(); }
+    else toast(facing === 'user' ? 'Vordere Kamera' : 'Hintere Kamera');
+  };
+}
+
+/* ============================================================
    Verlauf
    ============================================================ */
 function renderHistory() {
@@ -1039,6 +1333,28 @@ const STATS = {
   },
 };
 
+STATS.pushup = function ({ all, inRange, weeks, color }) {
+  const total = pushTotal();
+  const lv = levelOf(total);
+  const rangeSum = sum(inRange, (e) => e.data.reps);
+  const perDay = new Map();
+  for (const e of inRange) perDay.set(dayKey(e.date), (perDay.get(dayKey(e.date)) || 0) + e.data.reps);
+  const bestDay = perDay.size ? Math.max(...perDay.values()) : NaN;
+  const bestSet = inRange.length ? Math.max(...inRange.map((e) => e.data.reps)) : NaN;
+  const dayPts = [...perDay].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => ({ x: parseLocal(k).getTime(), y: v }));
+  return `<div class="card push-mini"><div class="buddy-wrap">${buddySvg(lv.strength, { size: 84, anim: false })}</div>
+      <div><div class="lvl">Stufe ${lv.level} · <b>${esc(lv.name)}</b></div><div class="total"><b>${fmt(total, 0)}</b> insgesamt</div>
+      ${lv.next ? `<div class="bar"><i style="width:${(lv.frac * 100).toFixed(1)}%"></i></div><div class="small muted">noch ${fmt(lv.missing, 0)} bis ${lv.next.icon} ${fmt(lv.next.n, 0)}</div>` : ''}</div></div>
+    <div class="kpis">${kpi(fmt(rangeSum, 0), 'Im Zeitraum')}${kpi(fmt(bestDay, 0), 'Bester Tag')}${kpi(fmt(bestSet, 0), 'Beste Runde')}</div>
+    <div class="kpis two" style="margin-top:8px">${kpi(perDay.size, 'Tage mit Liegestützen')}${kpi(perDay.size ? fmt(rangeSum / perDay.size, 0) : '–', 'Ø pro Tag')}</div>
+    <div style="height:14px"></div>
+    ${chartCard('Liegestütze pro Woche', barChart(weekly(all, (e) => e.data.reps, weeks), { color, fmtY: (v) => fmt(v, 0) }))}
+    ${chartCard('Liegestütze pro Tag', lineChart(dayPts, { color, fmtY: (v) => fmt(v, 0) }))}
+    <div class="section-title">Meilensteine</div>
+    ${achievementsHtml(total)}
+    ${recentCard(inRange)}`;
+};
+
 function cardioStats({ all, inRange, asc, weeks, color }, t) {
   const km = sum(inRange, (e) => e.data.distance), time = sum(inRange, (e) => e.data.duration);
   const extra = t === 'bike'
@@ -1089,7 +1405,7 @@ function renderSettings() {
     <div class="card"><h2>Gefahrenzone</h2>
       <button class="btn danger" id="wipe">Alle Daten löschen</button>
     </div>
-    <p class="hint" style="text-align:center">Pear Tracker · Version 1.4</p>`;
+    <p class="hint" style="text-align:center">Pear Tracker · Version 1.5</p>`;
 
   const renderEx = () => {
     $('#exList').innerHTML = state.customExercises.length
